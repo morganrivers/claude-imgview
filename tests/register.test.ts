@@ -11,6 +11,15 @@ import type { Engine } from "claude-code/testing";
 
 import { pasteKey, toBase64 } from "../hooks/picture";
 
+/** The chips a drawing shows: each chip's own button, not the viewer one beside it. */
+async function chipsIn<T extends { key: string | undefined }>(ui: {
+  findAll: (query: { type: string }) => Promise<T[]>;
+}): Promise<T[]> {
+  return (await ui.findAll({ type: "Button" })).filter(
+    (button) => button.key?.startsWith("imgview-open-") === true,
+  );
+}
+
 /**
  * What a path leads to in the fake file system. An `image` is 200 by 100 in
  * the format its suffix names; the others are what a preview has to refuse.
@@ -830,7 +839,7 @@ test("draws a chip under a reply that names an image file, with its picture in a
     "Saved the chart to `shot.png`; notes in notes.txt.",
   );
   expect(await ui.find({ type: "Text", text: "ENGINE ROW" })).toBeDefined();
-  const chips = await ui.findAll({ type: "Button" });
+  const chips = await chipsIn(ui);
   expect(chips.map((chip) => chip.props.label)).toEqual(["▣ shot.png"]);
 
   // 200x100 in a card of at most 80 by 24 cells: 80 by 20.
@@ -863,7 +872,7 @@ test("draws a chip with no card where sips is missing, and runs nothing for it",
   await start($);
 
   const ui = await reply($, "Saved the chart to `shot.png`.");
-  const chips = await ui.findAll({ type: "Button" });
+  const chips = await chipsIn(ui);
   expect(chips.map((chip) => chip.props.label)).toEqual(["▣ shot.png"]);
   expect(await cards(ui)).toHaveLength(0);
   expect(runs).toHaveLength(0);
@@ -880,7 +889,7 @@ test("leaves a reply as the engine drew it when it names no image that exists", 
 
   // A file named like a picture that no converter reads loses its chip.
   const fake = await reply($, "See fake.png.");
-  expect(await fake.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(fake)).toHaveLength(0);
   expect(await fake.find({ type: "Text", text: "ENGINE ROW" })).toBeDefined();
   // sips could not read it, and nothing else is asked.
   expect(runs.filter((argv) => argv[0] === "magick")).toEqual([]);
@@ -900,7 +909,7 @@ test("converts nothing for a reply that is off screen", async ($, on) => {
   await start($);
 
   const ui = await reply($, "Saved shot.png.", { isOffScreen: true });
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(1);
+  expect(await chipsIn(ui)).toHaveLength(1);
   // No card is begun for it, and none is promised.
   expect(await cards(ui)).toHaveLength(0);
   expect(runs).toHaveLength(0);
@@ -966,15 +975,16 @@ test("draws four chips at most, and keeps every card at the row's left edge", as
   await start($);
 
   const ui = await reply($, "a.png b.png c.png d.png e.png");
-  const chips = await ui.findAll({ type: "Button" });
+  const chips = await chipsIn(ui);
   expect(chips.map((chip) => chip.props.label)).toEqual([
     "▣ a.png",
     "▣ b.png",
     "▣ c.png",
     "▣ d.png",
   ]);
-  // Each chip is seven cells and a gap of two past the one before it.
-  expect((await cards(ui)).map((card) => card.left)).toEqual([0, -9, -18, -27]);
+  // Each chip is seven cells, a gap of one, its six cell "viewer" button and a
+  // gap of two past the one before it.
+  expect((await cards(ui)).map((card) => card.left)).toEqual([0, -16, -32, -48]);
 });
 
 test("fits the card to a narrow terminal", async ($, on) => {
@@ -1026,7 +1036,7 @@ test("previews no file outside the working directory, by its path or through a l
 
   const ui = await reply($, "See /etc/outside.png, ~/mine.png and escape.png.");
   expect(
-    (await ui.findAll({ type: "Button" })).map((chip) => chip.props.label),
+    (await chipsIn(ui)).map((chip) => chip.props.label),
   ).toEqual(["▣ /etc/outside.png", "▣ ~/mine.png", "▣ /elsewhere/escape.png"]);
   // No card is begun for any of them, and none is promised.
   expect(await cards(ui)).toHaveLength(0);
@@ -1136,7 +1146,7 @@ test("previews bitmaps only: no SVG by its suffix, no PDF by its content", async
   await start($);
 
   const ui = await reply($, "See logo.svg and scan.png.");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   // The SVG is never opened; the PDF is asked its format and no more.
   expect(runs.filter((argv) => argv.includes("/work/logo.svg"))).toEqual([]);
   expect(runs.filter((argv) => argv[1] === "-s")).toEqual([]);
@@ -1147,7 +1157,7 @@ test("previews no file too heavy and no picture too large", async ($, on) => {
   await start($);
 
   const ui = await reply($, "See heavy.png and huge.png.");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(runs.filter((argv) => argv.includes("/work/heavy.png"))).toEqual([]);
   expect(runs.filter((argv) => argv[1] === "-s")).toEqual([]);
 });
@@ -1158,7 +1168,7 @@ test("gives a mentioned file to sips alone, under a short timeout", async ($, on
   await start($);
 
   const ui = await reply($, "Saved shot.png.");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(runs.length).toBeGreaterThan(0);
   expect(runs.filter((argv) => argv[0] === "magick")).toEqual([]);
   for (const [index, argv] of runs.entries()) {
@@ -1378,7 +1388,7 @@ test("converts one mentioned picture at a time", async ($, on) => {
 
   // Three cards wanted at once, the first conversion held at the barrier.
   const ui = await reply($, "a.png b.png c.png");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(3);
+  expect(await chipsIn(ui)).toHaveLength(3);
   expect(peak()).toBe(1);
 
   release();
@@ -1393,7 +1403,7 @@ test("previews no picture over 40 megapixels", async ($, on) => {
   await start($);
 
   const ui = await reply($, "See large.png.");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(runs.filter((argv) => argv[1] === "-s")).toEqual([]);
 });
 
@@ -1431,7 +1441,7 @@ test("previews no file that grew or was swapped between the look and the copy", 
   await start($);
 
   const ui = await reply($, "See grows.png and moved.png.");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(runs.filter(isCopy)).toHaveLength(2);
   expect(runs.filter((argv) => argv[0] === "sips")).toEqual([]);
 });
@@ -1442,7 +1452,7 @@ test("moves the previews' boundary with the working directory", async ($, on) =>
   on("classic.CwdChanged", () => ({}));
   await start($);
   const labels = async (ui: Awaited<ReturnType<typeof reply>>) =>
-    (await ui.findAll({ type: "Button" })).map((chip) => chip.props.label);
+    (await chipsIn(ui)).map((chip) => chip.props.label);
 
   // The file inside has a card; the one outside a chip that says where it is.
   const before = await reply($, "/work/a.png and /other/b.png");
@@ -1474,7 +1484,7 @@ test(
 
     for (const [n, text] of replies.entries()) {
       const ui = await reply($, text, { id: `reply-${n}` });
-      expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+      expect(await chipsIn(ui)).toHaveLength(0);
     }
     const ui = await reply($, "real.png", { id: "reply-real" });
     expect(await ui.findAll({ type: "Raster" })).toHaveLength(1);
@@ -1655,7 +1665,7 @@ test("starts nothing for a reply drawn while a new working directory is being re
   await clock.settle();
   // Drawn again before the new directory is known: no chip, nothing begun.
   const during = await reply($, "/work/sub/a.png");
-  expect(await during.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(during)).toHaveLength(0);
   await during.unmount();
 
   open();
@@ -1693,7 +1703,7 @@ test("keeps the working directory changed to last, whichever is resolved last", 
   // b.png is inside the directory changed to last; a.png is outside it.
   const ui = await reply($, "/work/sub/a.png and /other/b.png");
   expect(
-    (await ui.findAll({ type: "Button" })).map((chip) => chip.props.label),
+    (await chipsIn(ui)).map((chip) => chip.props.label),
   ).toEqual(["▣ /work/sub/a.png", "▣ b.png"]);
   expect(await cards(ui)).toHaveLength(1);
 });
@@ -1776,7 +1786,7 @@ test("decodes no copy that was not made whole, or of a file turned pipe, and rem
   await start($);
 
   const ui = await reply($, "odd.png and pipe.png");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   const copies = runs.filter(isCopy);
   expect(copies).toHaveLength(2);
   expect(runs.filter((argv) => argv[0] === "sips")).toEqual([]);
@@ -1891,7 +1901,7 @@ test("makes no card where the terminal does not say what is on screen", async ($
 
   const ui = await reply($, "Saved shot.png.", { isUnreported: true });
   // The chip is there to click; no card is begun, and none is promised.
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(1);
+  expect(await chipsIn(ui)).toHaveLength(1);
   expect(await cards(ui)).toHaveLength(0);
   expect(runs).toHaveLength(0);
 
@@ -1902,7 +1912,7 @@ test("makes no card where the terminal does not say what is on screen", async ($
     id: "reply-3",
     isUnreported: true,
   });
-  expect(await silent.findAll({ type: "Button" })).toHaveLength(1);
+  expect(await chipsIn(silent)).toHaveLength(1);
   expect(await cards(silent)).toHaveLength(0);
   expect(await silent.findAll({ type: "Raster" })).toHaveLength(0);
 });
@@ -1934,7 +1944,7 @@ test(
 
     await clock.advance(1000);
     expect(await waiting.findAll({ type: "Raster" })).toHaveLength(1);
-    expect(await hung.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(hung)).toHaveLength(0);
 
     // The look answers at last: nothing is converted for it, side by side
     // with another or alone, and its copy is removed.
@@ -1966,7 +1976,7 @@ test("leaves a name that is already taken as it is: nothing read from it, nothin
   await start($);
 
   const ui = await reply($, "Saved shot.png.");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(runs.filter(isCopy)).toHaveLength(1);
   expect(runs.filter((argv) => argv[0] !== "/bin/sh")).toEqual([]);
   // Not when the module is loaded again either: the name was never the mod's.
@@ -2002,7 +2012,7 @@ test("takes the old directory's cards off the screen at once, before the new one
   });
   await clock.settle();
   // The new directory is not known yet: the chip and its card are gone.
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(await ui.findAll({ type: "Raster" })).toHaveLength(0);
 
   open();
@@ -2101,7 +2111,7 @@ test("writes down no path where nothing was written", async ($, on) => {
   await start($);
   expect((await img($, "/photos/cat.jpg")).text).toMatch(/could not convert/);
   const ui = await reply($, "a.png");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   await ui.unmount();
 
   // Only the copy was made, and removed: three names were picked for nothing.
@@ -2133,7 +2143,7 @@ test(
     // The PNG is written, and the look for it does not answer in time.
     const ui = await reply($, "slow.png");
     await clock.advance(30000);
-    expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(ui)).toHaveLength(0);
     const png = runs.find((argv) => argv[1] === "-s")!.at(-1)!;
     expect(png).toMatch(/\.png$/);
     expect(runs).not.toContainEqual(["rm", "-f", png]);
@@ -2285,7 +2295,7 @@ test("starts no card for a reply that left the screen while its file was looked 
   await shown;
   await hidden;
   await clock.settle();
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(1);
+  expect(await chipsIn(ui)).toHaveLength(1);
   expect(runs).toHaveLength(0);
 });
 
@@ -2486,7 +2496,7 @@ test(
     const late = await reply($, "h9.png", { id: "r9" });
     await clock.advance(60000);
     expect(runs.filter(isCopy)).toHaveLength(8);
-    expect(await late.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(late)).toHaveLength(0);
 
     // The eight answer at last: a card is begun again, and with the redraw
     // it asks for so are the two that were refused. h1.png was the ninth:
@@ -2518,7 +2528,7 @@ test("leaves a pipe that sat at the copy's name: not read as a copy, not removed
   await start($);
 
   const ui = await reply($, "Saved shot.png.");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(runs.filter(isCopy)).toHaveLength(1);
   expect(runs.filter((argv) => argv[0] !== "/bin/sh")).toEqual([]);
   await clock.advance(1000);
@@ -2786,7 +2796,7 @@ test("draws no chip, and runs nothing, for a link named like a picture that lead
 
   const ui = await reply($, "See shot.png, key.png and pic.png.");
   expect(
-    (await ui.findAll({ type: "Button" })).map((chip) => chip.props.label),
+    (await chipsIn(ui)).map((chip) => chip.props.label),
   ).toEqual(["▣ real.jpg"]);
   // Neither the PDF inside nor the key outside was handed to any program.
   const named = runs.flat().join(" ");
@@ -2852,7 +2862,7 @@ test("remembers no lookup made while the working directory was changing", async 
   await clock.settle();
   now.open();
   const during = await drawing;
-  expect(await during.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(during)).toHaveLength(0);
   await during.unmount();
 
   // The new directory is known at once after: the file is found in it, not
@@ -2884,7 +2894,7 @@ test(
     }
     // All 32 in use: the 33rd picture gets no chip, and its reply sits still.
     const waiting = await reply($, "extra.png", { id: "extra" });
-    expect(await waiting.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(waiting)).toHaveLength(0);
 
     // Another reply scrolls away. Nobody draws the waiting one but the mod.
     const gone = await reply($, replies[0]!, {
@@ -2894,7 +2904,7 @@ test(
     await gone.unmount();
     await clock.advance(0);
     await clock.settle();
-    expect(await waiting.findAll({ type: "Button" })).toHaveLength(1);
+    expect(await chipsIn(waiting)).toHaveLength(1);
   },
 );
 
@@ -2921,13 +2931,13 @@ test(
     };
     for (const [n, text] of replies.entries()) await draw(text, `reply-${n}`);
     const waiting = await reply($, "extra.png", { id: "extra" });
-    expect(await waiting.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(waiting)).toHaveLength(0);
 
     // The first reply is drawn again, on screen still, with one picture of
     // its four: three cards are let go.
     await draw("p0-0.png", "reply-0");
     await clock.settle();
-    expect(await waiting.findAll({ type: "Button" })).toHaveLength(1);
+    expect(await chipsIn(waiting)).toHaveLength(1);
     await waiting.unmount();
 
     // Full again, and this time nobody says a reply left. The record holds
@@ -2935,15 +2945,15 @@ test(
     // room made.
     await draw("p0-1.png p0-2.png", "refill");
     const second = await reply($, "more.png", { id: "more" });
-    expect(await second.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(second)).toHaveLength(0);
     for (let n = 0; n < 53; n++) await draw(`junk${n}.png`, `junk-${n}`);
     await clock.settle();
-    expect(await second.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(second)).toHaveLength(0);
     // The 65th pushes the one drawn longest ago off it: that reply's cards
     // are in use no more, and no drawing follows but the one the mod asks for.
     await draw("junk53.png", "junk-53");
     await clock.settle();
-    expect(await second.findAll({ type: "Button" })).toHaveLength(1);
+    expect(await chipsIn(second)).toHaveLength(1);
   },
 );
 
@@ -2963,13 +2973,13 @@ test(
     for (let n = 0; n < 9; n++) await reply($, `h${n}.png`, { id: `r${n}` });
     for (let n = 0; n < 8; n++) await clock.advance(30000);
     const late = await reply($, "h9.png", { id: "r9" });
-    expect(await late.findAll({ type: "Button" })).toHaveLength(0);
+    expect(await chipsIn(late)).toHaveLength(0);
     expect(runs.filter(isCopy)).toHaveLength(8);
 
     // The eight answer. No reply is drawn by the test: the mod asks for it.
     open();
     await clock.settle();
-    expect(await late.findAll({ type: "Button" })).toHaveLength(1);
+    expect(await chipsIn(late)).toHaveLength(1);
     expect(
       runs
         .filter(isCopy)
@@ -3139,7 +3149,7 @@ test(
     await start($);
 
     const ui = await reply($, "a.png and /home/me/shots/b.png");
-    expect(await ui.findAll({ type: "Button" })).toHaveLength(2);
+    expect(await chipsIn(ui)).toHaveLength(2);
     expect(await ui.findAll({ type: "Raster" })).toHaveLength(2);
     expect(await isOverlaid(ui)).toBe(false);
     expect(await cards(ui)).toHaveLength(0);
@@ -3167,7 +3177,7 @@ test(
 
     // Converting: both chips, both rows kept, no picture yet.
     const busy = await reply($, text);
-    expect(await busy.findAll({ type: "Button" })).toHaveLength(2);
+    expect(await chipsIn(busy)).toHaveLength(2);
     expect(await slots(busy)).toHaveLength(2);
     expect(await busy.findAll({ type: "Raster" })).toHaveLength(0);
     expect(await busy.find({ type: "Text", text: /^Rendering…/ })).toBeDefined();
@@ -3177,7 +3187,7 @@ test(
     await busy.unmount();
     // Drawn: the picture, and the failed one keeps its chip and rows.
     const drawn = await reply($, text);
-    expect(await drawn.findAll({ type: "Button" })).toHaveLength(2);
+    expect(await chipsIn(drawn)).toHaveLength(2);
     expect(await slots(drawn)).toHaveLength(2);
     expect(await drawn.findAll({ type: "Raster" })).toHaveLength(1);
     expect(await drawn.find({ type: "Text", text: /^No preview/ })).toBeDefined();
@@ -3185,14 +3195,14 @@ test(
 
     // Off screen: no picture is drawn, and the rows stay.
     const hidden = await reply($, text, { isOffScreen: true });
-    expect(await hidden.findAll({ type: "Button" })).toHaveLength(2);
+    expect(await chipsIn(hidden)).toHaveLength(2);
     expect(await slots(hidden)).toHaveLength(2);
     expect(await hidden.findAll({ type: "Raster" })).toHaveLength(0);
     await hidden.unmount();
 
     // Where the surface does not say what is on screen, nothing is reserved.
     const silent = await reply($, text, { isUnreported: true });
-    expect(await silent.findAll({ type: "Button" })).toHaveLength(1);
+    expect(await chipsIn(silent)).toHaveLength(1);
     expect(await slots(silent)).toHaveLength(0);
   },
 );
@@ -3218,7 +3228,7 @@ test(
     }
 
     const waiting = await reply($, "extra.png", { id: "extra" });
-    expect(await waiting.findAll({ type: "Button" })).toHaveLength(1);
+    expect(await chipsIn(waiting)).toHaveLength(1);
     expect(await slots(waiting)).toHaveLength(1);
     expect(await waiting.findAll({ type: "Raster" })).toHaveLength(0);
   },
@@ -3249,7 +3259,7 @@ test(
     await start($);
 
     const ui = await prompt($, "look [Image #1]");
-    const chips = await ui.findAll({ type: "Button" });
+    const chips = await chipsIn(ui);
     expect(chips.map((chip) => chip.props.label)).toEqual(["▣ Image #1"]);
     expect(await ui.findAll({ type: "Raster" })).toHaveLength(1);
     await ui.press({ key: "imgview-open-0" });
@@ -3274,7 +3284,7 @@ test(
     await start($);
 
     const ui = await prompt($, text);
-    const chips = await ui.findAll({ type: "Button" });
+    const chips = await chipsIn(ui);
     expect(chips.map((chip) => chip.props.label)).toEqual(["▣ Image #8", "▣ Image #9"]);
   },
 );
@@ -3284,7 +3294,7 @@ test("leaves a prompt as the engine drew it when it was sent with no pasted imag
   await start($);
 
   const ui = await prompt($, "hello");
-  expect(await ui.findAll({ type: "Button" })).toHaveLength(0);
+  expect(await chipsIn(ui)).toHaveLength(0);
   expect(runs).toEqual([]);
 });
 
@@ -3388,7 +3398,7 @@ function band($: Engine) {
 }
 
 const labels = async (ui: Awaited<ReturnType<typeof band>>) =>
-  (await ui.findAll({ type: "Button" })).map((chip) => chip.props.label);
+  (await chipsIn(ui)).map((chip) => chip.props.label);
 
 const isClipboardRun = (argv: readonly string[]) => argv[2]?.includes("xclip") === true;
 
@@ -3499,6 +3509,20 @@ test("draws no chip, and says nothing, when the clipboard holds no PNG", async (
 });
 
 const isViewerRun = (argv: readonly string[]) => argv[2]?.includes("xdg-open") === true;
+
+test("opens a reply's picture in the desktop's viewer from the button beside its chip", async ($, on) => {
+  const { runs, opened, toasts } = world(on, { "shot.png": "image" });
+  await start($);
+
+  const ui = await reply($, "Saved shot.png.");
+  const button = await ui.find({ type: "Button", key: "imgview-viewer-0" });
+  expect(button?.props).toMatchObject({ label: "viewer" });
+  await ui.press({ key: "imgview-viewer-0" });
+  expect(runs.filter(isViewerRun).map((argv) => argv[4])).toEqual(["/work/shot.png"]);
+  // The viewer opens instead of the pane, not as well as it.
+  expect(opened).toHaveLength(0);
+  expect(toasts).toEqual([]);
+});
 
 test("opens the pane's picture in the desktop's viewer at a press of its button", async ($, on) => {
   const { runs, toasts } = world(on, { "shot.png": "image" }, { TERM_PROGRAM: "iTerm.app" });

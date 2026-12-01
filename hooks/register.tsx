@@ -91,6 +91,8 @@ const OPEN_VIEWER =
   'if command -v xdg-open >/dev/null; then o=xdg-open; ' +
   'elif [ "$(uname)" = Darwin ]; then o=open; else exit 6; fi; ' +
   'nohup "$o" "$1" >/dev/null 2>&1 </dev/null &';
+// The label of the button beside each chip that opens the desktop's viewer.
+const VIEWER_LABEL = "viewer";
 // The changes to the prompt box that are not a paste.
 const NOT_PASTES = new Set(["history", "clear", "undo", "plugin", "app"]);
 const CLIPBOARD_EXIT: Record<number, string> = {
@@ -675,6 +677,24 @@ async function captureClipboard($: EngineInterface, path: string) {
     throw new Error(
       CLIPBOARD_EXIT[done.exitCode] ?? `the shell exited ${done.exitCode}: ${done.stderr}`,
     );
+}
+
+/** What a chip's two buttons do: open the pane, or the desktop's viewer. */
+type ChipActions = {
+  open: (io: Host, file: Located, name: string, columns: number) => Promise<void>;
+  view: (path: string) => Promise<void>;
+};
+
+function chipActions(
+  $: EngineInterface,
+  inTurn: <T>(work: () => Promise<T>) => Promise<T>,
+  sized: (picture: Shown, columns: number, isUp: boolean) => PaneSize,
+): ChipActions {
+  return {
+    open: (io, file, name, columns) =>
+      openFile($, io, file, name, columns, inTurn, sized),
+    view: (path) => openInViewer($, path),
+  };
 }
 
 /** Opens the file in the desktop's default image viewer, or says why not. */
@@ -1399,8 +1419,8 @@ export const register: Register = (on, options) => {
   });
 
   /**
-   * Draws the chips under a message, one a file `find` answers. A click opens
-   * the pane. Under `hover` the pointer on a chip reveals a card with the
+   * Draws the chips under a message, one a file `find` answers. A click on a
+   * chip opens the pane; its `viewer` button opens the desktop's viewer. Under `hover` the pointer on a chip reveals a card with the
    * picture over the rows above: the surface applies the hover itself, so the
    * card is drawn ahead of it, hidden, while the message is on screen. Under
    * `inline` the picture is drawn under its chip.
@@ -1411,12 +1431,7 @@ export const register: Register = (on, options) => {
     // Whether any of it is on screen; undefined where the surface does not say.
     isOnScreen: boolean | undefined,
     elements: Elements["terminal"],
-    onOpen: (
-      io: Host,
-      file: Located,
-      name: string,
-      columns: number,
-    ) => Promise<void>,
+    actions: ChipActions,
     find: (io: Host) => Promise<Chip[]>,
   ): Promise<RenderElement> {
     if (host === undefined) return row;
@@ -1512,13 +1527,22 @@ export const register: Register = (on, options) => {
           key={`imgview-chip-${index}`}
           flexDirection={isInline ? "column" : "row"}
         >
-          <Button
-            key={`imgview-open-${index}`}
-            plain
-            dimColor
-            label={label}
-            onPress={() => onOpen(io, file, name, columns)}
-          />
+          <Box key={`imgview-buttons-${index}`} flexDirection="row" columnGap={1}>
+            <Button
+              key={`imgview-open-${index}`}
+              plain
+              dimColor
+              label={label}
+              onPress={() => actions.open(io, file, name, columns)}
+            />
+            <Button
+              key={`imgview-viewer-${index}`}
+              plain
+              dimColor
+              label={VIEWER_LABEL}
+              onPress={() => actions.view(file.path)}
+            />
+          </Box>
           {isReserved && file.hasNoCard !== true && (
             <Box
               key={`imgview-slot-${index}`}
@@ -1549,7 +1573,7 @@ export const register: Register = (on, options) => {
           )}
         </Box>,
       );
-      offset += label.length + 2;
+      offset += label.length + 1 + VIEWER_LABEL.length + 2;
     }
     // The drawing of a message begun last says which cards it draws now.
     if (reply !== undefined && reply.drawing === cards) {
@@ -1603,8 +1627,7 @@ export const register: Register = (on, options) => {
       row,
       isOnScreen(e.props.onScreen),
       $.ui.resolve(e),
-      (io, file, name, columns) =>
-        openFile($, io, file, name, columns, oneAtATime, sized),
+      chipActions($, oneAtATime, sized),
       async (io) => {
       const chips: Chip[] = [];
       for (const mention of mentions) {
@@ -1710,8 +1733,7 @@ export const register: Register = (on, options) => {
       row,
       isOnScreen(e.props.onScreen),
       $.ui.resolve(e),
-      (io, file, name, columns) =>
-        openFile($, io, file, name, columns, oneAtATime, sized),
+      chipActions($, oneAtATime, sized),
       (io) =>
         pastedChips(
           io,
@@ -1754,8 +1776,7 @@ export const register: Register = (on, options) => {
       row,
       !e.props.isCollapsed,
       $.ui.resolve(e),
-      (io, file, name, columns) =>
-        openFile($, io, file, name, columns, oneAtATime, sized),
+      chipActions($, oneAtATime, sized),
       (io) =>
         pastedChips(
           io,

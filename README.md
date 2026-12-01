@@ -15,8 +15,9 @@ following to [hieuvo/claude-imgview](https://github.com/hieuvo/claude-imgview):
   `[Image #N]`.
 - **Preview before sending.** An image pasted into the prompt box shows above the box
   before you send it. This needs `xclip` (X11 only).
-- **Open in viewer.** The pane has an `o: open in viewer` button. It opens the picture
-  in the desktop's default image viewer, at full size.
+- **Open in viewer.** Each chip has a `viewer` button beside it, and the pane has an
+  `o: open in viewer` button. Both open the picture in the desktop's default image
+  viewer, in its own window, at full size. A click on the chip itself still opens the pane.
 
 Install this fork:
 
