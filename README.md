@@ -32,10 +32,11 @@ Preview images without leaving Claude Code, two ways:
   chip and a card with the picture pops up over the rows above it; move away and it is
   gone. A click on a chip opens the picture in the pane. A file elsewhere on the machine
   gets a chip that says where it is (`▣ ~/Desktop/shot.png`) and no card: click it.
-- **Inline.** With the `preview` option set to `inline`, each chip shows a small
-  picture under it instead (at most 60 by 12 cells), in the normal layout, so it scrolls
+- **Inline.** With the `preview` option set to `inline`, each chip shows a
+  picture under it instead, as wide as the transcript and at most 3/4 of the
+  screen high, in the normal layout, so it scrolls
   with the text. Files outside the working directory get one too. A click still opens
-  the pane. The 12 rows stay while the picture is off screen, converting, waiting for
+  the pane. Its rows stay while the picture is off screen, converting, waiting for
   room, or could not be drawn (`No preview`).
 - **Pasted images.** An image pasted into a prompt is saved as a file of the mod's own
   (`~/.claude/imgview-pastes/`, kept 30 days) and gets a chip under the prompt

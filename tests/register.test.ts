@@ -3156,10 +3156,42 @@ test(
   },
 );
 
+test(
+  "fills the transcript's width with an inline picture, and keeps the rows it took once converted",
+  { options: { preview: "inline" } },
+  async ($, on) => {
+    let release = () => {};
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The fixture's pictures are 200 by 100 pixels; the viewport is 120 by 50 cells.
+    const { clock } = world(on, { "a.png": "image" }, {}, true, barrier);
+    await start($);
+
+    // Before the picture converts, its rows are held at 3/4 of the screen.
+    const busy = await reply($, "a.png");
+    expect((await slots(busy)).map((box) => box.props.height)).toEqual([37]);
+    release();
+    await clock.settle();
+    await busy.unmount();
+
+    const drawn = await reply($, "a.png");
+    const [raster] = await drawn.findAll({ type: "Raster" });
+    expect(raster?.props.columns).toBe(118);
+    expect(raster?.props.rows).toBe(30);
+    expect((await slots(drawn)).map((box) => box.props.height)).toEqual([30]);
+    await drawn.unmount();
+
+    // Off screen, the rows stay those of the picture.
+    const hidden = await reply($, "a.png", { isOffScreen: true });
+    expect((await slots(hidden)).map((box) => box.props.height)).toEqual([30]);
+  },
+);
+
 /** The boxes that hold an inline picture's rows, drawn or not. */
 async function slots(ui: Awaited<ReturnType<typeof reply>>) {
   return (await ui.findAll({ type: "Box" })).filter(
-    (box) => box.props.height === 12 && box.props.overflow === "hidden",
+    (box) => String(box.key ?? "").startsWith("imgview-slot-"),
   );
 }
 

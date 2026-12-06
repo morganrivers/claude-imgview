@@ -60,10 +60,12 @@ const HINT = {
 } as const;
 const CARD_COLUMNS = 80;
 const CARD_ROWS = 24;
-// With the `inline` option the picture sits in the transcript under its chip,
-// so it is kept smaller than a hover card.
-const INLINE_COLUMNS = 60;
-const INLINE_ROWS = 12;
+// With the `inline` option the picture sits in the transcript under its chip
+// and fills its width, less a margin. Its height is held to a share of the
+// screen, so a tall picture never fills it.
+const INLINE_MARGIN_COLUMNS = 2;
+const INLINE_SCREEN_SHARE = 0.75;
+const INLINE_MIN_ROWS = 12;
 // Images pasted into a prompt are saved under the home directory, as the
 // mod's own files, and removed this long after they were pasted.
 const PASTE_DIR = ".claude/imgview-pastes";
@@ -218,6 +220,7 @@ type Job = {
   id: string;
   file: Located;
   maxColumns: number;
+  maxRows: number;
   slot: Slot;
   boundary: number;
 };
@@ -808,8 +811,9 @@ export const register: Register = (on, options) => {
   // working directory or not. `hover`: hidden over the rows above until the
   // pointer is on the chip, and none for a file outside.
   const isInline = options.preview === "inline";
-  const cardColumns = isInline ? INLINE_COLUMNS : CARD_COLUMNS;
-  const cardRows = isInline ? INLINE_ROWS : CARD_ROWS;
+  // The rows an inline picture's card took once converted, by card id: its
+  // rows stay the same on screen and off, after the first conversion.
+  const inlineRows = new Map<string, number>();
   // The session the pasted images are kept under, and where they are saved.
   let sessionId: string | undefined;
   let pasteDir: string | undefined;
@@ -1065,7 +1069,7 @@ export const register: Register = (on, options) => {
         resolve(isLate ? undefined : card);
       };
       // Rejected: not a picture sips converts, and the chip is dropped.
-      preview(bound, job.file, job.maxColumns, cardRows).then(settle, () =>
+      preview(bound, job.file, job.maxColumns, job.maxRows).then(settle, () =>
         settle(undefined),
       );
     });
@@ -1119,10 +1123,16 @@ export const register: Register = (on, options) => {
   }
 
   /** Takes a card's place at once and puts its conversion in the queue. */
-  function sketch(io: Host, file: Located, id: string, maxColumns: number) {
+  function sketch(
+    io: Host,
+    file: Located,
+    id: string,
+    maxColumns: number,
+    maxRows: number,
+  ) {
     const slot: Slot = { askedAt: ++asked };
     thumbs.set(id, slot);
-    queue.push({ id, file, maxColumns, slot, boundary });
+    queue.push({ id, file, maxColumns, maxRows, slot, boundary });
     void drain(io);
   }
 
@@ -1458,7 +1468,15 @@ export const register: Register = (on, options) => {
     const cards = new Set<string>();
     if (reply !== undefined) reply.drawing = cards;
     const columns = e.viewport.columns;
-    const maxColumns = Math.max(16, Math.min(cardColumns, columns - 12));
+    const maxColumns = isInline
+      ? Math.max(16, Math.min(MAX_CELLS, columns - INLINE_MARGIN_COLUMNS))
+      : Math.max(16, Math.min(CARD_COLUMNS, columns - 12));
+    const maxRows = isInline
+      ? Math.min(
+          MAX_CELLS,
+          Math.max(INLINE_MIN_ROWS, Math.floor(e.viewport.rows * INLINE_SCREEN_SHARE)),
+        )
+      : CARD_ROWS;
     const drawnUnder = boundary;
     const found = await find(io);
     const chips = [];
@@ -1466,7 +1484,7 @@ export const register: Register = (on, options) => {
     // Whether a file of this message's asks for a card, got or not.
     let isAsking = false;
     for (const { file, label, name } of found) {
-      const id = `${file.path}|${file.mtimeMs}|${maxColumns}`;
+      const id = `${file.path}|${file.mtimeMs}|${maxColumns}|${maxRows}`;
       const hasFailed = failed.has(id);
       // A hover chip with no picture to show is left out; a reserved one
       // stays, with its rows.
@@ -1491,10 +1509,11 @@ export const register: Register = (on, options) => {
         } else {
           cards.add(id);
           if (slot !== undefined) slot.askedAt = ++asked;
-          else sketch(io, file, id, maxColumns);
+          else sketch(io, file, id, maxColumns, maxRows);
         }
       }
       const card = slot?.card;
+      if (isInline && card !== undefined) inlineRows.set(id, card.rows);
 
       const index = chips.length;
       const width = card === undefined ? 16 : card.columns;
@@ -1546,7 +1565,7 @@ export const register: Register = (on, options) => {
           {isReserved && file.hasNoCard !== true && (
             <Box
               key={`imgview-slot-${index}`}
-              height={cardRows}
+              height={inlineRows.get(id) ?? maxRows}
               overflow="hidden"
               flexDirection="column"
             >
